@@ -102,8 +102,114 @@ fn replace_slashes(path: str) String = {
     return out;
 };
 
-fn module_name(path: str, root: str) String = {
+fn manifest_package_name(path: str) (String | i32) = {
+    let contents_result = fs::readstr(path);
+    let contents: String = match (contents_result) {
+        case let source: String => source,
+        case fs::FsError => return 1,
+    };
+    let mut in_package: bool = false;
+    let mut line_start: usize = 0usize;
+    while (line_start <= contents.len()) {
+        let mut line_end: usize = line_start;
+        while (line_end < contents.len() && contents.view().ptr[line_end] != 10u8) {
+            line_end += 1usize;
+        };
+        let mut line: str = text::trim(contents.view()[line_start..line_end]);
+        if (text::startswith(line, "[")) {
+            in_package = line == "[package]";
+        } else if (in_package) {
+            let mut equals: usize = line.len;
+            for (let i in 0..line.len) {
+                if (line.ptr[i] == 61u8) {
+                    equals = i;
+                    break;
+                };
+            };
+            if (equals < line.len && text::trim(line[0..equals]) == "name") {
+                let mut value: str = text::trim(line[(equals + 1usize)..]);
+                if (value.len < 3usize || value.ptr[0] != 34u8) {
+                    value = "";
+                    line = "";
+                    contents.free();
+                    return 1;
+                };
+                let mut closing_quote: usize = 1usize;
+                while (closing_quote < value.len && value.ptr[closing_quote] != 34u8) {
+                    closing_quote += 1usize;
+                };
+                if (closing_quote == 1usize || closing_quote >= value.len) {
+                    value = "";
+                    line = "";
+                    contents.free();
+                    return 1;
+                };
+                let name: String = String::from(value[1usize..closing_quote]);
+                value = "";
+                line = "";
+                contents.free();
+                return name;
+            };
+        };
+        line = "";
+        if (line_end == contents.len()) {
+            break;
+        };
+        line_start = line_end + 1usize;
+    };
+    contents.free();
+    return 1;
+};
+
+fn module_name(path: str, root: str, package_roots: &vec::Vec[String]) String = {
     let normalized: String = normalize_path(path);
+    let mut selected_name: String = String::from("");
+    let mut selected_relative: String = String::from("");
+    let mut selected_prefix_len: usize = 0usize;
+    for (let index in 0..package_roots.len()) {
+        let mapping: str = package_roots.getref(index).view();
+        let mut equals: usize = mapping.len;
+        for (let i in 0..mapping.len) {
+            if (mapping.ptr[i] == 61u8) {
+                equals = i;
+                break;
+            };
+        };
+        if (equals == 0usize || equals >= mapping.len - 1usize) {
+            continue;
+        };
+        let package: str = mapping[0..equals];
+        let package_root: String = normalize_path(mapping[(equals + 1usize)..]);
+        let prefix: String = package_root.view() + "/";
+        if (prefix.len() > selected_prefix_len
+            && text::startswith(normalized.view(), prefix.view())) {
+            selected_name = String::from(package);
+            selected_relative = String::from(normalized.view()[prefix.len()..]);
+            selected_prefix_len = prefix.len();
+        };
+        prefix.free();
+        package_root.free();
+    };
+    if (selected_name.len() > 0usize) {
+        if (!text::endswith(selected_relative.view(), ".zov")
+            || selected_relative.len() <= 4usize) {
+            io::println("zovdoc: source path must name a .zov file: {path}");
+            selected_name.free();
+            selected_relative.free();
+            normalized.free();
+            return String::from("");
+        };
+        let relative_stem: str = selected_relative.view()[0..(selected_relative.len() - 4usize)];
+        let relative_module: String = replace_slashes(relative_stem);
+        let qualified: String = selected_name.view() + "::" + relative_module.view();
+        selected_name.free();
+        selected_relative.free();
+        relative_module.free();
+        normalized.free();
+        return qualified;
+    };
+    selected_name.free();
+    selected_relative.free();
     let mut relative: str = normalized.view();
     if (root.len > 0usize) {
         let normalized_root: String = normalize_path(root);
@@ -321,7 +427,8 @@ fn anchor_for(module: str, name: str) String = {
     return out;
 };
 
-fn reference_target(target: str, symbols: &vec::Vec[Symbol]) (String | i32) = {
+fn reference_target(target: str, context_module: str,
+                    symbols: &vec::Vec[Symbol]) (String | i32) = {
     let mut split_at: usize = 0usize;
     let mut i: usize = 0usize;
     while (i + 1usize < target.len) {
@@ -337,6 +444,42 @@ fn reference_target(target: str, symbols: &vec::Vec[Symbol]) (String | i32) = {
     };
     let module: str = target[0..split_at];
     let name: str = target[(split_at + 2usize)..];
+    let mut scoped_module: String = String::from("");
+    let mut context_split: usize = context_module.len;
+    i = 0usize;
+    while (i + 1usize < context_module.len) {
+        if (context_module.ptr[i] == 58u8 && context_module.ptr[i + 1usize] == 58u8) {
+            context_split = i;
+            break;
+        };
+        i += 1usize;
+    };
+    let mut target_has_scope: bool = false;
+    i = 0usize;
+    while (i + 1usize < module.len) {
+        if (module.ptr[i] == 58u8 && module.ptr[i + 1usize] == 58u8) {
+            target_has_scope = true;
+            break;
+        };
+        i += 1usize;
+    };
+    if (context_split < context_module.len && !target_has_scope) {
+        scoped_module = String::from(context_module[0..context_split] + "::" + module);
+        for (let idx in 0..symbols.len()) {
+            let item: &Symbol = symbols.getref(idx);
+            if (same_module(item.module.view(), scoped_module.view())
+                && item.name.view() == name) {
+                if (!item.exported) {
+                    scoped_module.free();
+                    return 2;
+                };
+                let anchor: String = anchor_for(scoped_module.view(), name);
+                scoped_module.free();
+                return anchor;
+            };
+        };
+    };
+    scoped_module.free();
     for (let idx in 0..symbols.len()) {
         let item: &Symbol = symbols.getref(idx);
         if (same_module(item.module.view(), module) && item.name.view() == name) {
@@ -349,7 +492,8 @@ fn reference_target(target: str, symbols: &vec::Vec[Symbol]) (String | i32) = {
     return 3;
 };
 
-fn rewrite_references(docs: str, symbols: &vec::Vec[Symbol],
+fn rewrite_references(docs: str, context_module: str,
+                      symbols: &vec::Vec[Symbol],
                       valid: &mut bool) String = {
     let lines = split::lines(docs);
     let mut out: String = String::from("");
@@ -374,7 +518,7 @@ fn rewrite_references(docs: str, symbols: &vec::Vec[Symbol],
                 match (close) {
                     case let width: usize => {
                         let target: str = after[0..width];
-                        let resolved = reference_target(target, symbols);
+                        let resolved = reference_target(target, context_module, symbols);
                         match (resolved) {
                             case let anchor: String => {
                                 let mut name_start: usize = 0usize;
@@ -501,7 +645,8 @@ fn output_markdown(symbols: &vec::Vec[Symbol], modules: &vec::Vec[String],
             let anchor: String = anchor_for(module, item.name.view());
             out = out + "### `" + item.name.view() + "` \{#" + anchor.view() + "}\n\n";
             anchor.free();
-            let docs: String = rewrite_references(item.docs.view(), symbols, valid);
+            let docs: String = rewrite_references(item.docs.view(), item.module.view(),
+                                                  symbols, valid);
             if (docs.len() > 0usize) {
                 out = out + docs.view() + "\n";
             };
@@ -518,6 +663,8 @@ fn usage() void = {
     io::println("  --compiler PATH  compiler executable (default: zovc)");
     io::println("  --pandoc PATH    Pandoc executable (default: pandoc)");
     io::println("  --root DIR       strip this source root from module paths");
+    io::println("  --manifest FILE  read package name from [package].name in zov.toml");
+    io::println("  --package-root NAME=DIR  qualify sources under DIR as NAME modules (repeatable)");
     io::println("  --format FORMAT  json, markdown, or html (default: html)");
     io::println("  --output PATH    output file (required)");
     io::println("  --template PATH  Pandoc HTML template");
@@ -529,11 +676,14 @@ export fn main() i32 = {
     let mut compiler: str = "zovc";
     let mut pandoc: str = "pandoc";
     let mut root: str = "";
+    let mut manifest: str = "";
     let mut format: str = "html";
     let mut output: str = "";
     let mut template: str = "";
     let mut css: str = "";
     let mut files = vec::new[str]();
+    let mut package_roots = vec::new[String]();
+    defer package_roots.free();
     let mut arg: usize = 1usize;
     while (arg < argc) {
         let value: str = env::argat(arg);
@@ -542,6 +692,8 @@ export fn main() i32 = {
             files.free();
             return 0;
         } else if (value == "--compiler" || value == "--pandoc" || value == "--root"
+                   || value == "--manifest"
+                   || value == "--package-root"
                    || value == "--format" || value == "--output"
                    || value == "--template" || value == "--css") {
             if (arg + 1usize >= argc) {
@@ -554,6 +706,22 @@ export fn main() i32 = {
             if (value == "--compiler") { compiler = setting; }
             else if (value == "--pandoc") { pandoc = setting; }
             else if (value == "--root") { root = setting; }
+            else if (value == "--manifest") { manifest = setting; }
+            else if (value == "--package-root") {
+                let mut equals: usize = setting.len;
+                for (let i in 0..setting.len) {
+                    if (setting.ptr[i] == 61u8) {
+                        equals = i;
+                        break;
+                    };
+                };
+                if (equals == 0usize || equals >= setting.len - 1usize) {
+                    io::println("zovdoc: --package-root must use NAME=DIR");
+                    files.free();
+                    return 2;
+                };
+                package_roots.push(String::from(setting));
+            }
             else if (value == "--format") { format = setting; }
             else if (value == "--output") { output = setting; }
             else if (value == "--template") { template = setting; }
@@ -566,6 +734,22 @@ export fn main() i32 = {
             files.push(value);
         };
         arg += 1usize;
+    };
+    if (manifest.len > 0usize) {
+        if (root.len == 0usize) {
+            root = "src";
+        };
+        match (manifest_package_name(manifest)) {
+            case let package_name: String => {
+                package_roots.push(String::from(package_name.view() + "=" + root));
+                package_name.free();
+            },
+            case let _status: i32 => {
+                io::println("zovdoc: cannot read package name from manifest: {manifest}");
+                files.free();
+                return 2;
+            },
+        };
     };
     if (files.len() == 0usize || output.len == 0usize) {
         io::println("zovdoc: at least one source and --output are required");
@@ -584,7 +768,7 @@ export fn main() i32 = {
     let mut ok: bool = true;
     for (let i in 0..files.len()) {
         let path: str = files.get(i);
-        let module: String = module_name(path, root);
+        let module: String = module_name(path, root, &package_roots);
         if (module.len() == 0usize) {
             ok = false;
             break;

@@ -1,0 +1,4 @@
+/// Uses a same-package helper {@link util::helper} and a dependency API {@link beta::api::answer}.
+export fn value() i32 = {
+    return 1;
+};

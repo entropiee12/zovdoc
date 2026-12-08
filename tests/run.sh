@@ -36,6 +36,19 @@ if grep -Fq 'hidden_detail' "$TMP/api.md"; then
     exit 1
 fi
 
+"$ZOVDOC" --compiler "$ZOVC" --format markdown \
+    --manifest tests/fixtures/packages/alpha/zov.toml \
+    --root tests/fixtures/packages/alpha \
+    --package-root beta=tests/fixtures/packages/beta \
+    --output "$TMP/packages.md" \
+    tests/fixtures/packages/alpha/api.zov \
+    tests/fixtures/packages/alpha/util.zov \
+    tests/fixtures/packages/beta/api.zov
+grep -Fq 'same-package helper [helper](#api-alpha-util-helper)' "$TMP/packages.md"
+grep -Fq 'dependency API [answer](#api-beta-api-answer)' "$TMP/packages.md"
+grep -Fq '## Module `alpha::api`' "$TMP/packages.md"
+grep -Fq '## Module `beta::api`' "$TMP/packages.md"
+
 if "$ZOVDOC" --compiler "$ZOVC" --root tests/fixtures --format json \
     --output "$TMP/invalid.json" tests/fixtures/invalid.zov; then
     echo 'invalid Zov source was accepted' >&2

@@ -38,6 +38,22 @@ zov doc --compiler /path/to/zovc --root src \
 
 The standalone `zovdoc` executable accepts the same options.
 
+Pass the project's manifest to use its `[package].name` as the current
+package namespace. Map each dependency source root to its manifest package
+name, and pass all mapped source files to the same invocation:
+
+```sh
+zov doc --manifest zov.toml --root src \
+  --package-root codec=.zov/deps/codec/src \
+  --format markdown --output api.md \
+  src/*.zov .zov/deps/codec/src/*.zov
+```
+
+Module IDs become package-qualified, such as `app::api` and `codec::parse`.
+Use a fully qualified target in a cross-package comment link, for example
+`{@link codec::parse::Parser}`. A short link such as `{@link util::helper}`
+resolves within the package of the declaration containing that comment.
+
 Formats:
 
 - `json`: stable schema version 1 containing public symbols, signatures, source paths, and documentation text.
