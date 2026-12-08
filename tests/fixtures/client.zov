@@ -1,0 +1,4 @@
+/// A consumer module that documents a cross-module call to {@link api::greet}.
+export fn greet_user() String = {
+    return api::greet("world");
+};

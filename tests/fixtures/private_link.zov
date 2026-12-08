@@ -1,0 +1,8 @@
+/// Public call references a private item: {@link private_link::secret}.
+export fn visible() i32 = {
+    return secret();
+};
+
+fn secret() i32 = {
+    return 1;
+};
