@@ -12,14 +12,31 @@ make ZOVC=/path/to/zovc
 
 This writes `build/zovdoc`. The compiler is a build-time dependency; generated documentation does not require `zovc` after it has been produced.
 
-## Generate documentation
+## Install and upgrade
 
-Pass source files explicitly. `--root` removes the source-root prefix from module names and reported paths.
+Build and install zovdoc from a checked-out source tree with the Zov package
+manager:
 
 ```sh
-build/zovdoc --compiler /path/to/zovc --root src \
+zov pkg install .
+```
+
+The command installs `zovdoc` under `~/.local/bin` by default. Pass
+`--prefix DIR` to use a different prefix, and make sure its `bin` directory is
+on `PATH`. To upgrade, switch this checkout to the revision you want and run
+the same install command again; the installer replaces the existing binary
+only after the new build succeeds.
+
+## Generate documentation
+
+Pass source files explicitly. `--root` removes the source-root prefix from module names and reported paths. After installation, use the `zov doc` command; it forwards options to the installed `zovdoc` tool.
+
+```sh
+zov doc --compiler /path/to/zovc --root src \
   --format html --output api.html src/net.zov src/parse.zov
 ```
+
+The standalone `zovdoc` executable accepts the same options.
 
 Formats:
 

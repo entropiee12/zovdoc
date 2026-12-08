@@ -17,7 +17,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: entropiee12/zov
-          ref: b9010b9b36f4cd283a19fab38840a93bf610bee4
+          ref: 11fcdf6b65ff661976ffd182265e4bc98798605b
           path: .zov
           submodules: recursive
 
@@ -27,7 +27,17 @@ jobs:
           sudo apt-get install --yes build-essential make pandoc
 
       - name: Build compiler
-        run: make -C .zov zovc
+        run: make -C .zov USE_LIBTCC=0 -j4
 
       - name: Build and test zovdoc
         run: make ZOVC="$GITHUB_WORKSPACE/.zov/zovc" test
+
+      - name: Install and upgrade zovdoc through zov pkg
+        run: |
+          prefix=$(mktemp -d)
+          trap 'rm -rf "$prefix"' EXIT
+          .zov/zov pkg install "$GITHUB_WORKSPACE" --prefix "$prefix"
+          "$prefix/bin/zovdoc" --help
+          PATH="$prefix/bin:$PATH" .zov/zov doc --help
+          .zov/zov pkg install "$GITHUB_WORKSPACE" --prefix "$prefix"
+          "$prefix/bin/zovdoc" --help
