@@ -9,11 +9,12 @@ trap 'rm -rf "$TMP"' 0 HUP INT TERM
 mkdir -p "$TMP"
 
 "$ZOVDOC" --compiler "$ZOVC" --root tests/fixtures --format json \
-    --output "$TMP/api.json" tests/fixtures/api.zov tests/fixtures/client.zov
+    --output "$TMP/api.json" tests/fixtures/api.zov tests/fixtures/client.zov tests/fixtures/nested/child.zov
 "$ZOVDOC" --compiler "$ZOVC" --root tests/fixtures --format json \
-    --output "$TMP/api-again.json" tests/fixtures/api.zov tests/fixtures/client.zov
+    --output "$TMP/api-again.json" tests/fixtures/api.zov tests/fixtures/client.zov tests/fixtures/nested/child.zov
 cmp "$TMP/api.json" "$TMP/api-again.json"
 grep -Fq '"name": "Greeting"' "$TMP/api.json"
+grep -Fq '"name": "Vec"' "$TMP/api.json"
 grep -Fq '"name": "greet"' "$TMP/api.json"
 grep -Fq '\t' "$TMP/api.json"
 if grep -Fq 'hidden_detail' "$TMP/api.json"; then
@@ -22,9 +23,12 @@ if grep -Fq 'hidden_detail' "$TMP/api.json"; then
 fi
 
 "$ZOVDOC" --compiler "$ZOVC" --root tests/fixtures --format markdown \
-    --output "$TMP/api.md" tests/fixtures/api.zov tests/fixtures/client.zov
+    --output "$TMP/api.md" tests/fixtures/api.zov tests/fixtures/client.zov tests/fixtures/nested/child.zov
 grep -Fq 'Calls [greet](#api-api-greet)' "$TMP/api.md"
 grep -Fq '```zov' "$TMP/api.md"
+grep -Fq '### `Vec` {#api-api-Vec}' "$TMP/api.md"
+grep -Fq '[`nested::child`](#api-nested-child-module)' "$TMP/api.md"
+grep -Fq '## Module `nested::child` {#api-nested-child-module}' "$TMP/api.md"
 grep -Fq '## Module `client`' "$TMP/api.md"
 grep -Fq 'cross-module call to [greet](#api-api-greet)' "$TMP/api.md"
 if grep -Fq 'hidden_detail' "$TMP/api.md"; then
@@ -52,7 +56,7 @@ fi
 
 if command -v "$PANDOC" >/dev/null 2>&1; then
     "$ZOVDOC" --compiler "$ZOVC" --pandoc "$PANDOC" --root tests/fixtures \
-        --format html --output "$TMP/api.html" tests/fixtures/api.zov tests/fixtures/client.zov
+        --format html --output "$TMP/api.html" tests/fixtures/api.zov tests/fixtures/client.zov tests/fixtures/nested/child.zov
     grep -Fq '<html' "$TMP/api.html"
 fi
 

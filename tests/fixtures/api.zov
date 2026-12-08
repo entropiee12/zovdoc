@@ -19,3 +19,8 @@ export fn greet(name: str) String = {
 fn hidden_detail() i32 = {
     return 7;
 };
+
+/// Generic public collection type.
+export type Vec[T] = struct {
+    value: T,
+};
