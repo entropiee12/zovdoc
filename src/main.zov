@@ -1,0 +1,742 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 entropiee and contributors
+
+use std::env;
+use std::fs;
+use std::io;
+use std::mem as mem;
+use std::proc as proc;
+use std::str as text;
+use std::strsplit as split;
+use std::vec as vec;
+
+type Symbol = resource struct {
+    module: String,
+    path: String,
+    kind: String,
+    name: String,
+    signature: String,
+    docs: String,
+    exported: bool,
+};
+
+fn is_space(ch: u8) bool = {
+    return ch == 32u8 || ch == 9u8 || ch == 13u8 || ch == 10u8;
+};
+
+fn is_hex(ch: u8) bool = {
+    return (ch >= 48u8 && ch <= 57u8)
+        || (ch >= 97u8 && ch <= 102u8)
+        || (ch >= 65u8 && ch <= 70u8);
+};
+
+fn hex_value(ch: u8) u8 = {
+    if (ch >= 48u8 && ch <= 57u8) {
+        return ch - 48u8;
+    };
+    if (ch >= 97u8 && ch <= 102u8) {
+        return ch - 87u8;
+    };
+    return ch - 55u8;
+};
+
+fn parse_uint(value: str) usize = {
+    if (value.len == 0usize) {
+        return 0usize;
+    };
+    let mut out: usize = 0usize;
+    for (let i in 0..value.len) {
+        let ch = value.ptr[i];
+        if (ch < 48u8 || ch > 57u8) {
+            return 0usize;
+        };
+        let digit: usize = (ch - 48u8) as usize;
+        if (out > ((~0usize - digit) / 10usize)) {
+            return 0usize;
+        };
+        out = out * 10usize + digit;
+    };
+    return out;
+};
+
+fn decode_hex(value: str) String = {
+    if ((value.len % 2usize) != 0usize) {
+        return String::from("");
+    };
+    let size: usize = value.len / 2usize;
+    let data: *u8 = mem::alloc[u8](size + 1usize);
+    for (let i in 0..size) {
+        let hi = value.ptr[i * 2usize];
+        let lo = value.ptr[i * 2usize + 1usize];
+        if (!is_hex(hi) || !is_hex(lo)) {
+            mem::freeptr[u8](data);
+            return String::from("");
+        };
+        data[i] = hex_value(hi) * 16u8 + hex_value(lo);
+    };
+    data[size] = 0u8;
+    return String::fromowned(data, size, size + 1usize);
+};
+
+fn normalize_path(path: str) String = {
+    let mut out: String = String::from("");
+    for (let i in 0..path.len) {
+        if (path.ptr[i] == 92u8) {
+            out = out + "/";
+        } else {
+            out = out + path[i..(i + 1usize)];
+        };
+    };
+    return out;
+};
+
+fn replace_slashes(path: str) String = {
+    let mut out: String = String::from("");
+    for (let i in 0..path.len) {
+        if (path.ptr[i] == 47u8) {
+            out = out + "::";
+        } else {
+            out = out + path[i..(i + 1usize)];
+        };
+    };
+    return out;
+};
+
+fn module_name(path: str, root: str) String = {
+    let normalized: String = normalize_path(path);
+    let mut relative: str = normalized.view();
+    if (root.len > 0usize) {
+        let normalized_root: String = normalize_path(root);
+        let prefix: String = normalized_root.view() + "/";
+        if (!text::startswith(relative, prefix.view())) {
+            io::println("zovdoc: source is outside --root: {path}");
+            relative = "";
+            normalized.free();
+            normalized_root.free();
+            prefix.free();
+            return String::from("");
+        };
+        relative = relative[prefix.len()..];
+        normalized_root.free();
+        prefix.free();
+    };
+    while (text::startswith(relative, "./")) {
+        relative = relative[2usize..];
+    };
+    if (!text::endswith(relative, ".zov") || relative.len <= 4usize) {
+        io::println("zovdoc: source path must name a .zov file: {path}");
+        relative = "";
+        normalized.free();
+        return String::from("");
+    };
+    let mut stem: str = relative[0..(relative.len - 4usize)];
+    let out: String = replace_slashes(stem);
+    stem = "";
+    relative = "";
+    normalized.free();
+    return out;
+};
+
+// std::fs currently passes String::data directly to fopen. Give it an explicit
+// NUL-terminated copy whenever this tool passes a dynamically built path.
+fn with_c_path(path: str) String = {
+    let bytes: *u8 = mem::alloc[u8](path.len + 1usize);
+    for (let i in 0..path.len) {
+        bytes[i] = path.ptr[i];
+    };
+    bytes[path.len] = 0u8;
+    return String::fromowned(bytes, path.len, path.len + 1usize);
+};
+
+fn readstr_path(path: str) (String | fs::FsError) = {
+    let safe_path: String = with_c_path(path);
+    let result = fs::readstr(safe_path.view());
+    safe_path.free();
+    return result;
+};
+
+fn writestr_path(path: str, content: str) (void | fs::FsError) = {
+    let safe_path: String = with_c_path(path);
+    let result = fs::writestr(safe_path.view(), content);
+    safe_path.free();
+    return result;
+};
+
+fn extract_doc(source: str, start: usize, end: usize) String = {
+    if (end < start || end > source.len) {
+        return String::from("");
+    };
+    let mut out: String = String::from("");
+    let mut cursor: usize = start;
+    while (cursor < end) {
+        let mut line_end: usize = cursor;
+        while (line_end < end && source.ptr[line_end] != 10u8) {
+            line_end += 1usize;
+        };
+        let mut content_start: usize = cursor;
+        if (line_end > content_start && source.ptr[line_end - 1usize] == 13u8) {
+            line_end -= 1usize;
+        };
+        while (content_start < line_end
+            && (source.ptr[content_start] == 32u8 || source.ptr[content_start] == 9u8)) {
+            content_start += 1usize;
+        };
+        if (line_end - content_start >= 3usize
+            && source[content_start..(content_start + 3usize)] == "///") {
+            content_start += 3usize;
+            if (content_start < line_end && source.ptr[content_start] == 32u8) {
+                content_start += 1usize;
+            };
+            out = out + source[content_start..line_end];
+            if (line_end < end || line_end == end) {
+                out = out + "\n";
+            };
+        } else {
+            out.free();
+            return String::from("");
+        };
+        cursor = line_end;
+        while (cursor < end && source.ptr[cursor] != 10u8) {
+            cursor += 1usize;
+        };
+        if (cursor < end && source.ptr[cursor] == 10u8) {
+            cursor += 1usize;
+        };
+    };
+    return out;
+};
+
+fn parse_syntax(source: str, report: str, module: str, path: str,
+                symbols: &mut vec::Vec[Symbol]) bool = {
+    let report_lines = split::lines(report);
+    if (report_lines.len() == 0usize || report_lines.get(0usize) != "ZOV-SYNTAX 4") {
+        io::println("zovdoc: compiler did not return a syntax view v4 report for {path}");
+        report_lines.free();
+        return false;
+    };
+    let mut ended: bool = false;
+    let mut valid: bool = true;
+    let mut errors: usize = 0usize;
+    let mut line_index: usize = 1usize;
+    while (line_index < report_lines.len()) {
+        let line: str = report_lines.get(line_index);
+        if (text::startswith(line, "END ")) {
+            errors = parse_uint(line[4usize..]);
+            ended = true;
+            break;
+        };
+        if (text::startswith(line, "E ")) {
+            valid = false;
+        } else if (text::startswith(line, "A ")) {
+            let fields = split::splitbyte(line, 32u8);
+            if (fields.len() != 11usize) {
+                valid = false;
+            } else {
+                let kind: str = fields.get(1usize);
+                let exported: str = fields.get(2usize);
+                let decl_start: usize = parse_uint(fields.get(3usize));
+                let decl_end: usize = parse_uint(fields.get(4usize));
+                let surface_start: usize = parse_uint(fields.get(5usize));
+                let surface_end: usize = parse_uint(fields.get(6usize));
+                let has_doc: str = fields.get(7usize);
+                let doc_start: usize = parse_uint(fields.get(8usize));
+                let doc_end: usize = parse_uint(fields.get(9usize));
+                let name: String = decode_hex(fields.get(10usize));
+                if ((exported != "0" && exported != "1")
+                    || decl_end < decl_start || surface_start != decl_start
+                    || surface_end < surface_start || decl_end > source.len
+                    || surface_end > decl_end || (has_doc != "0" && has_doc != "1")
+                    || doc_end < doc_start || doc_end > source.len || name.len() == 0usize) {
+                    valid = false;
+                    name.free();
+                } else {
+                    let declaration: str = source[decl_start..decl_end];
+                    let surface: str = source[surface_start..surface_end];
+                    let mut docs: String = String::from("");
+                    if (has_doc == "1") {
+                        docs.free();
+                        docs = extract_doc(source, doc_start, doc_end);
+                    };
+                    let record: Symbol = Symbol{
+                        module = String::from(module),
+                        path = String::from(path),
+                        kind = String::from(kind),
+                        name = name,
+                        signature = String::from(text::trim(surface)),
+                        docs = docs,
+                        exported = exported == "1"
+                    };
+                    if (declaration.len == 0usize || record.signature.len() == 0usize) {
+                        valid = false;
+                        mem::drop[Symbol](record);
+                    } else {
+                        symbols.push(record);
+                    };
+                };
+            };
+            fields.free();
+        };
+        line_index += 1usize;
+    };
+    if (!ended || errors != 0usize || !valid) {
+        io::println("zovdoc: invalid or incomplete compiler syntax report for {path}");
+        valid = false;
+    };
+    report_lines.free();
+    return valid;
+};
+
+fn same_module(a: str, b: str) bool = {
+    return a == b;
+};
+
+fn anchor_for(module: str, name: str) String = {
+    let mut out: String = String::from("api-");
+    let mut i: usize = 0usize;
+    while (i < module.len) {
+        if (i + 1usize < module.len && module.ptr[i] == 58u8
+            && module.ptr[i + 1usize] == 58u8) {
+            out = out + "-";
+            i += 2usize;
+        } else {
+            out = out + module[i..(i + 1usize)];
+            i += 1usize;
+        };
+    };
+    out = out + "-" + name;
+    return out;
+};
+
+fn reference_target(target: str, symbols: &vec::Vec[Symbol]) (String | i32) = {
+    let mut split_at: usize = 0usize;
+    let mut i: usize = 0usize;
+    while (i + 1usize < target.len) {
+        if (target.ptr[i] == 58u8 && target.ptr[i + 1usize] == 58u8) {
+            split_at = i;
+            i += 2usize;
+        } else {
+            i += 1usize;
+        };
+    };
+    if (split_at == 0usize || split_at + 2usize >= target.len) {
+        return 1;
+    };
+    let module: str = target[0..split_at];
+    let name: str = target[(split_at + 2usize)..];
+    for (let idx in 0..symbols.len()) {
+        let item: &Symbol = symbols.getref(idx);
+        if (same_module(item.module.view(), module) && item.name.view() == name) {
+            if (!item.exported) {
+                return 2;
+            };
+            return anchor_for(module, name);
+        };
+    };
+    return 3;
+};
+
+fn rewrite_references(docs: str, symbols: &vec::Vec[Symbol],
+                      valid: &mut bool) String = {
+    let lines = split::lines(docs);
+    let mut out: String = String::from("");
+    let mut fenced: bool = false;
+    for (let line_index in 0..lines.len()) {
+        let line: str = lines.get(line_index);
+        if (text::startswith(text::trim(line), "```")) {
+            fenced = !fenced;
+            out = out + line + "\n";
+            continue;
+        };
+        if (fenced) {
+            out = out + line + "\n";
+            continue;
+        };
+        let mut cursor: usize = 0usize;
+        while (cursor < line.len) {
+            let rest: str = line[cursor..];
+        if (text::startswith(rest, "\{@link ")) {
+                let after: str = rest[7usize..];
+                let close = text::findbyte(after, 125u8);
+                match (close) {
+                    case let width: usize => {
+                        let target: str = after[0..width];
+                        let resolved = reference_target(target, symbols);
+                        match (resolved) {
+                            case let anchor: String => {
+                                let mut name_start: usize = 0usize;
+                                let mut scan: usize = 0usize;
+                                while (scan + 1usize < target.len) {
+                                    if (target.ptr[scan] == 58u8
+                                        && target.ptr[scan + 1usize] == 58u8) {
+                                        name_start = scan + 2usize;
+                                        scan += 2usize;
+                                    } else {
+                                        scan += 1usize;
+                                    };
+                                };
+                                let name: str = target[name_start..];
+                                out = out + "[" + name + "](#";
+                                out = out + anchor.view() + ")";
+                                anchor.free();
+                            },
+                            case let code: i32 => {
+                                if (code == 2i32) {
+                                    io::println("zovdoc: reference targets a private symbol: {target}");
+                                } else {
+                                    io::println("zovdoc: unresolved reference: {target}");
+                                };
+                                *valid = false;
+                                out = out + target;
+                            },
+                        };
+                        cursor += 7usize + width + 1usize;
+                    },
+                    case text::NotFound => {
+                        out = out + line[cursor..];
+                        cursor = line.len;
+                    },
+                };
+            } else {
+                out = out + line[cursor..(cursor + 1usize)];
+                cursor += 1usize;
+            };
+        };
+        out = out + "\n";
+    };
+    lines.free();
+    return out;
+};
+
+fn json_string(out: &mut String, value: str) void = {
+    *out = *out + "\"";
+    let hex: str = "0123456789abcdef";
+    for (let i in 0..value.len) {
+        let ch = value.ptr[i];
+        if (ch == 34u8) {
+            *out = *out + "\\\"";
+        } else if (ch == 92u8) {
+            *out = *out + "\\\\";
+        } else if (ch == 10u8) {
+            *out = *out + "\\n";
+        } else if (ch == 13u8) {
+            *out = *out + "\\r";
+        } else if (ch == 9u8) {
+            *out = *out + "\\t";
+        } else if (ch < 32u8) {
+            let high: usize = (ch / 16u8) as usize;
+            let low: usize = (ch % 16u8) as usize;
+            *out = *out + "\\u00" + hex[high..(high + 1usize)]
+                + hex[low..(low + 1usize)];
+        } else {
+            *out = *out + value[i..(i + 1usize)];
+        };
+    };
+    *out = *out + "\"";
+};
+
+fn output_json(symbols: &vec::Vec[Symbol]) String = {
+    let mut out: String = String::from("\{\n  \"schema\": 1,\n  \"symbols\": [\n");
+    let mut first: bool = true;
+    for (let i in 0..symbols.len()) {
+        let item: &Symbol = symbols.getref(i);
+        if (!item.exported) {
+            continue;
+        };
+        if (!first) {
+            out = out + ",\n";
+        };
+        out = out + "    \{\"module\": ";
+        json_string(&mut out, item.module.view());
+        out = out + ", \"kind\": ";
+        json_string(&mut out, item.kind.view());
+        out = out + ", \"name\": ";
+        json_string(&mut out, item.name.view());
+        out = out + ", \"signature\": ";
+        json_string(&mut out, item.signature.view());
+        out = out + ", \"docs\": ";
+        json_string(&mut out, item.docs.view());
+        out = out + ", \"source\": ";
+        json_string(&mut out, item.path.view());
+        out = out + "}";
+        first = false;
+    };
+    out = out + "\n  ]\n}\n";
+    return out;
+};
+
+fn output_markdown(symbols: &vec::Vec[Symbol], modules: &vec::Vec[String],
+                   valid: &mut bool) String = {
+    let mut out: String = String::from("# Zov API Reference\n\n## Modules\n\n");
+    for (let i in 0..modules.len()) {
+        let module: str = modules.getref(i).view();
+        let anchor: String = anchor_for(module, "module");
+        out = out + "- [`" + module + "`](#" + anchor.view() + ")\n";
+        anchor.free();
+    };
+    out = out + "\n";
+    for (let m in 0..modules.len()) {
+        let module: str = modules.getref(m).view();
+        let module_anchor: String = anchor_for(module, "module");
+        out = out + "## Module `" + module + "` \{#" + module_anchor.view() + "}\n\n";
+        module_anchor.free();
+        for (let i in 0..symbols.len()) {
+            let item: &Symbol = symbols.getref(i);
+            if (!item.exported || !same_module(item.module.view(), module)) {
+                continue;
+            };
+            let anchor: String = anchor_for(module, item.name.view());
+            out = out + "### `" + item.name.view() + "` \{#" + anchor.view() + "}\n\n";
+            anchor.free();
+            let docs: String = rewrite_references(item.docs.view(), symbols, valid);
+            if (docs.len() > 0usize) {
+                out = out + docs.view() + "\n";
+            };
+            docs.free();
+            out = out + "```zov\n" + item.signature.view() + "\n```\n\n";
+        };
+    };
+    return out;
+};
+
+fn usage() void = {
+    io::println("zovdoc: generate deterministic public API references");
+    io::println("usage: zovdoc [options] file.zov [file.zov ...]");
+    io::println("  --compiler PATH  compiler executable (default: zovc)");
+    io::println("  --pandoc PATH    Pandoc executable (default: pandoc)");
+    io::println("  --root DIR       strip this source root from module paths");
+    io::println("  --format FORMAT  json, markdown, or html (default: html)");
+    io::println("  --output PATH    output file (required)");
+    io::println("  --template PATH  Pandoc HTML template");
+    io::println("  --css URL        stylesheet URL passed to Pandoc");
+};
+
+export fn main() i32 = {
+    let argc: usize = env::argscount();
+    let mut compiler: str = "zovc";
+    let mut pandoc: str = "pandoc";
+    let mut root: str = "";
+    let mut format: str = "html";
+    let mut output: str = "";
+    let mut template: str = "";
+    let mut css: str = "";
+    let mut files = vec::new[str]();
+    let mut arg: usize = 1usize;
+    while (arg < argc) {
+        let value: str = env::argat(arg);
+        if (value == "--help" || value == "-h") {
+            usage();
+            files.free();
+            return 0;
+        } else if (value == "--compiler" || value == "--pandoc" || value == "--root"
+                   || value == "--format" || value == "--output"
+                   || value == "--template" || value == "--css") {
+            if (arg + 1usize >= argc) {
+                io::println("zovdoc: option requires a value: {value}");
+                files.free();
+                return 2;
+            };
+            arg += 1usize;
+            let setting: str = env::argat(arg);
+            if (value == "--compiler") { compiler = setting; }
+            else if (value == "--pandoc") { pandoc = setting; }
+            else if (value == "--root") { root = setting; }
+            else if (value == "--format") { format = setting; }
+            else if (value == "--output") { output = setting; }
+            else if (value == "--template") { template = setting; }
+            else { css = setting; };
+        } else if (text::startswith(value, "-")) {
+            io::println("zovdoc: unknown option: {value}");
+            files.free();
+            return 2;
+        } else {
+            files.push(value);
+        };
+        arg += 1usize;
+    };
+    if (files.len() == 0usize || output.len == 0usize) {
+        io::println("zovdoc: at least one source and --output are required");
+        usage();
+        files.free();
+        return 2;
+    };
+    if (format != "json" && format != "markdown" && format != "html") {
+        io::println("zovdoc: format must be json, markdown, or html");
+        files.free();
+        return 2;
+    };
+
+    let mut modules = vec::new[String]();
+    let mut symbols = vec::new[Symbol]();
+    let mut ok: bool = true;
+    for (let i in 0..files.len()) {
+        let path: str = files.get(i);
+        let module: String = module_name(path, root);
+        if (module.len() == 0usize) {
+            ok = false;
+            break;
+        };
+        for (let j in 0..modules.len()) {
+            if (modules.getref(j).view() == module.view()) {
+                io::println("zovdoc: duplicate module path: {module.view()}");
+                ok = false;
+            };
+        };
+        if (!ok) {
+            module.free();
+            break;
+        };
+        modules.push(String::from(module.view()));
+        let source_result = fs::readstr(path);
+        let source: String = match (source_result) {
+            case let text_source: String => text_source,
+            case fs::FsError => {
+                io::println("zovdoc: cannot read source file: {path}");
+                module.free();
+                ok = false;
+                break;
+            },
+        };
+        let mut syntax_report: String = output + ".zovdoc-syntax-";
+        syntax_report = syntax_report + i;
+        syntax_report = syntax_report + ".tmp";
+        if (fs::exists(syntax_report.view())) {
+            io::println("zovdoc: temporary syntax report already exists: {syntax_report.view()}");
+            syntax_report.free();
+            source.free();
+            module.free();
+            ok = false;
+            break;
+        };
+        let args_with_report: [6]str = ["syntax", "--view-v4", "--input", path,
+                                        "--output", syntax_report.view()];
+        let compiler_result = proc::run(compiler, args_with_report[0..6]);
+        let compiler_status: i32 = match (compiler_result) {
+            case let status: i32 => status,
+            case proc::ProcError => 127,
+        };
+        if (compiler_status != 0) {
+            io::println("zovdoc: compiler invocation failed for {path} (exit {compiler_status})");
+            ok = false;
+        } else {
+            let report_path: String = String::from(syntax_report.view());
+            let report_result = readstr_path(report_path.view());
+            let report: String = match (report_result) {
+                case let report_text: String => report_text,
+                case fs::FsError => {
+                    io::println("zovdoc: cannot read compiler report {report_path.view()}");
+                    report_path.free();
+                    return 1;
+                },
+            };
+            if (report.len() > 0usize
+                && !parse_syntax(source.view(), report.view(), module.view(), path, &mut symbols)) {
+                ok = false;
+            };
+            report.free();
+            report_path.free();
+        };
+        fs::remove(syntax_report.view());
+        syntax_report.free();
+        source.free();
+        module.free();
+        if (!ok) {
+            break;
+        };
+    };
+    files.free();
+    if (!ok) {
+        modules.free();
+        symbols.free();
+        return 1;
+    };
+
+    let mut ref_ok: bool = true;
+    let markdown: String = output_markdown(&symbols, &modules, &mut ref_ok);
+    if (!ref_ok) {
+        io::println("zovdoc: fix broken API links before generating output");
+        markdown.free();
+        modules.free();
+        symbols.free();
+        return 1;
+    };
+    let mut status: i32 = 0;
+    if (format == "markdown") {
+        match (fs::writestr(output, markdown.view())) {
+            case _ => {},
+            case fs::FsError => {
+                io::println("zovdoc: cannot write output: {output}");
+                status = 1;
+            },
+        };
+    } else if (format == "json") {
+        let json: String = output_json(&symbols);
+        match (fs::writestr(output, json.view())) {
+            case _ => {},
+            case fs::FsError => {
+                io::println("zovdoc: cannot write output: {output}");
+                status = 1;
+            },
+        };
+        json.free();
+    } else {
+        let intermediate: String = String::from(output + ".zovdoc-markdown.tmp");
+        if (fs::exists(intermediate.view())) {
+            io::println("zovdoc: temporary Markdown file already exists: {intermediate.view()}");
+            status = 1;
+        } else {
+            match (writestr_path(intermediate.view(), markdown.view())) {
+                case _ => {
+                    let mut args = vec::new[str]();
+                    let mut template_arg: String = String::from("");
+                    let mut css_arg: String = String::from("");
+                    let output_arg: String = String::from("--output=" + output);
+                    args.push("--from=markdown");
+                    args.push("--to=html5");
+                    args.push("--standalone");
+                    args.push("--toc");
+                    args.push("--metadata=title:Zov API Reference");
+                    if (template.len > 0usize) {
+                        template_arg = String::from("--template=" + template);
+                        args.push(template_arg.view());
+                    };
+                    if (css.len > 0usize) {
+                        css_arg = String::from("--css=" + css);
+                        args.push(css_arg.view());
+                    };
+                    args.push(output_arg.view());
+                    args.push(intermediate.view());
+                    let pandoc_result = proc::run(pandoc, args.asslice());
+                    match (pandoc_result) {
+                        case let code: i32 => {
+                            if (code != 0) {
+                                io::println("zovdoc: Pandoc failed with exit code {code}; install Pandoc 3.1.12 or newer and check --pandoc");
+                                status = 1;
+                            };
+                        },
+                        case proc::ProcError => {
+                            io::println("zovdoc: cannot run Pandoc '{pandoc}'; install Pandoc 3.1.12 or newer and retry");
+                            status = 1;
+                        },
+                    };
+                    args.free();
+                    template_arg.free();
+                    css_arg.free();
+                    output_arg.free();
+                },
+                case fs::FsError => {
+                    io::println("zovdoc: cannot write temporary Markdown file: {intermediate.view()}");
+                    status = 1;
+                },
+            };
+            fs::remove(intermediate.view());
+        };
+        intermediate.free();
+    };
+    if (status == 0) {
+        io::println("zovdoc: wrote {format} API reference to {output}");
+    };
+    markdown.free();
+    modules.free();
+    symbols.free();
+    return status;
+};

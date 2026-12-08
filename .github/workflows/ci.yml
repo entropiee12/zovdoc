@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out zovdoc
+        uses: actions/checkout@v4
+
+      - name: Check out compiler with syntax view v4
+        uses: actions/checkout@v4
+        with:
+          repository: entropiee12/zov
+          ref: b9010b9b36f4cd283a19fab38840a93bf610bee4
+          path: .zov
+          submodules: recursive
+
+      - name: Install build tools and Pandoc
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes build-essential make pandoc
+
+      - name: Build compiler
+        run: make -C .zov zovc
+
+      - name: Build and test zovdoc
+        run: make ZOVC="$GITHUB_WORKSPACE/.zov/zovc" test

@@ -1,0 +1,21 @@
+/// Public API fixture module for café users.
+///
+/// Has a tab:	marker.
+/// Calls {@link api::greet} for the friendly path.
+export type Greeting = struct {
+    value: String,
+};
+
+/// Returns a greeting for a name.
+///
+/// ```zov
+/// let greeting = api::greet("world");
+/// ```
+export fn greet(name: str) String = {
+    return String::from("hello");
+};
+
+/// Internal fixture detail.
+fn hidden_detail() i32 = {
+    return 7;
+};
