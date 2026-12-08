@@ -290,20 +290,34 @@ fn same_module(a: str, b: str) bool = {
     return a == b;
 };
 
-fn anchor_for(module: str, name: str) String = {
-    let mut out: String = String::from("api-");
-    let mut i: usize = 0usize;
-    while (i < module.len) {
-        if (i + 1usize < module.len && module.ptr[i] == 58u8
-            && module.ptr[i + 1usize] == 58u8) {
-            out = out + "-";
-            i += 2usize;
+fn append_anchor_part(out: &mut String, part: str, pending: &mut bool) void = {
+    for (let i in 0..part.len) {
+        let byte: u8 = part.ptr[i];
+        if ((byte >= 97u8 && byte <= 122u8)
+            || (byte >= 48u8 && byte <= 57u8) || byte == 95u8) {
+            if (*pending) {
+                *out = *out + "-";
+                *pending = false;
+            };
+            *out = *out + part[i..(i + 1usize)];
+        } else if (byte >= 65u8 && byte <= 90u8) {
+            if (*pending) {
+                *out = *out + "-";
+                *pending = false;
+            };
+            *out = *out + part[i..(i + 1usize)];
         } else {
-            out = out + module[i..(i + 1usize)];
-            i += 1usize;
+            *pending = true;
         };
     };
-    out = out + "-" + name;
+};
+
+fn anchor_for(module: str, name: str) String = {
+    let mut out: String = String::from("api-");
+    let mut pending: bool = false;
+    append_anchor_part(&mut out, module, &mut pending);
+    pending = true;
+    append_anchor_part(&mut out, name, &mut pending);
     return out;
 };
 

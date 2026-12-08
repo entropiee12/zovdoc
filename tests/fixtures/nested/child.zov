@@ -1,0 +1,4 @@
+/// Nested module anchor fixture.
+export fn ping() i32 = {
+    return 1;
+};
