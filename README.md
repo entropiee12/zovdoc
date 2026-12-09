@@ -75,3 +75,5 @@ The test script checks deterministic JSON, public/private filtering, Markdown li
 ## License
 
 GPL-3.0-only. See [LICENSE](LICENSE).
+
+[Zovi brand guide](https://zov-lang.pages.dev/about/brand/)
