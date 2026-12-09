@@ -1,3 +1,12 @@
+<p align="center">
+  <a href="https://zov-lang.pages.dev/about/brand/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://zov-lang.pages.dev/assets/zovi/white-transparent/zovi-white-transparent-64.png">
+      <img src="https://zov-lang.pages.dev/assets/zovi/black-transparent/zovi-black-transparent-64.png" alt="Zovi, the Zov mascot" width="48" />
+    </picture>
+  </a>
+</p>
+
 # zovdoc
 
 `zovdoc` is the first-party API documentation generator for Zov. It reads Zov source through the compiler's syntax view v4 interface, extracts public declarations with attached `///` documentation, and produces deterministic JSON, Markdown, or Pandoc-rendered HTML.
