@@ -7,7 +7,43 @@ on:
     branches: [main]
 
 jobs:
+  classify:
+    name: Classify CI changes
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.classify.outputs.mode }}
+      trusted: ${{ steps.classify.outputs.trusted }}
+    steps:
+      - name: Check out zovdoc
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Classify changed paths
+        id: classify
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: python3 .github/scripts/classify-changes.py "$BASE_SHA" "$HEAD_SHA" "$EVENT_NAME" >> "$GITHUB_OUTPUT"
+      - name: Test classifier
+        run: python3 .github/scripts/classify-changes.py --self-test
+
+  readme-check:
+    name: README checks
+    needs: classify
+    if: needs.classify.result == 'success' && needs.classify.outputs.trusted == 'true' && needs.classify.outputs.mode == 'readme'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out zovdoc
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check whitespace
+        run: git diff --check "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}"
+
   test:
+    needs: classify
+    if: always() && (needs.classify.result != 'success' || needs.classify.outputs.mode != 'readme')
     runs-on: ubuntu-latest
     steps:
       - name: Check out zovdoc
@@ -41,3 +77,35 @@ jobs:
           PATH="$prefix/bin:$PATH" .zov/zov doc --help
           .zov/zov pkg install "$GITHUB_WORKSPACE" --prefix "$prefix"
           "$prefix/bin/zovdoc" --help
+
+  ci-gate:
+    name: zovdoc CI gate
+    if: always()
+    needs: [classify, readme-check, test]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require classification and expected checks
+        env:
+          CLASSIFY_RESULT: ${{ needs.classify.result }}
+          TRUSTED: ${{ needs.classify.outputs.trusted }}
+          MODE: ${{ needs.classify.outputs.mode }}
+          README_RESULT: ${{ needs.readme-check.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          set -eu
+          [ "$CLASSIFY_RESULT" = success ]
+          [ "$TRUSTED" = true ]
+          case "$MODE" in
+            readme)
+              [ "$README_RESULT" = success ]
+              [ "$TEST_RESULT" = skipped ]
+              ;;
+            full)
+              [ "$README_RESULT" = skipped ]
+              [ "$TEST_RESULT" = success ]
+              ;;
+            *)
+              echo "Unknown CI classification: $MODE" >&2
+              exit 1
+              ;;
+          esac
