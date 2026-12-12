@@ -81,6 +81,11 @@ make ZOVC=/path/to/zovc test
 
 The test script checks deterministic JSON, public/private filtering, Markdown links and examples, invalid source, private-link failures, and HTML when Pandoc is installed.
 
+## Optional Codex support
+
+Codex agent roles and skills are optional and do not replace this repository's normal build or review process. See the [ZOV Codex setup guide](https://github.com/entropiee12/zov/blob/master/docs/codex/README.md)
+for setup and usage.
+
 ## License
 
 GPL-3.0-only. See [LICENSE](LICENSE).

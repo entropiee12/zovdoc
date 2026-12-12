@@ -1,0 +1,3 @@
+developer_instructions = """
+Work on API extraction and output generation. Preserve the compiler syntax-view v4 interface, public/private filtering, deterministic JSON and Markdown output, link diagnostics, and Pandoc-only HTML behavior. Keep tests representative of invalid source and private links. Do not document planned behavior as current.
+"""
