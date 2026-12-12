@@ -1,3 +1,8 @@
 /build/
 *.zovdoc-syntax-*.tmp
 *.zovdoc-markdown.tmp
+
+# Never commit account-specific Codex state.
+.codex/config.local.toml
+.codex/auth.json
+.codex/credentials.json
