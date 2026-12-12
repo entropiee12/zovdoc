@@ -58,9 +58,24 @@ jobs:
           submodules: recursive
 
       - name: Install build tools and Pandoc
+        env:
+          PANDOC_VERSION: '3.11'
+          PANDOC_SHA256: 37edb3bbcf722f921a009941bf5874e2e0c09263226c9b4a2d980788cb062ab6
         run: |
+          set -eu
           sudo apt-get update
-          sudo apt-get install --yes build-essential make pandoc
+          sudo apt-get install --yes build-essential make curl ca-certificates
+          archive="pandoc-${PANDOC_VERSION}-linux-amd64.tar.gz"
+          install_root=$(mktemp -d "$RUNNER_TEMP/zovdoc-pandoc.XXXXXX")
+          curl -fsSL "https://github.com/jgm/pandoc/releases/download/${PANDOC_VERSION}/${archive}" \
+            -o "$install_root/$archive"
+          (cd "$install_root" && printf '%s  %s\n' "$PANDOC_SHA256" "$archive" | sha256sum -c -)
+          tar -xzf "$install_root/$archive" -C "$install_root"
+          pandoc_bin="$install_root/pandoc-${PANDOC_VERSION}/bin"
+          test -x "$pandoc_bin/pandoc"
+          version_line=$("$pandoc_bin/pandoc" --version | sed -n '1p')
+          test "$version_line" = "pandoc $PANDOC_VERSION"
+          echo "$pandoc_bin" >> "$GITHUB_PATH"
 
       - name: Build compiler
         run: make -C .zov USE_LIBTCC=0 -j4
